@@ -1,0 +1,204 @@
+name: Build Layered WSL Images
+
+on:
+  schedule:
+    - cron: '0 19 * * *' # 毎日 JST 04:00
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  # 1. dockerfiles/ から自動検出して Matrix JSON を生成
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      base_matrix: ${{ steps.scan.outputs.base_matrix }}
+      variant_matrix: ${{ steps.scan.outputs.variant_matrix }}
+      has_base: ${{ steps.scan.outputs.has_base }}
+      has_variant: ${{ steps.scan.outputs.has_variant }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: scan
+        run: |
+          python3 - << 'EOF'
+          import glob, json, os, re
+
+          base_list, variant_list = [], []
+          arch_map = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
+
+          for path in sorted(glob.glob("dockerfiles/Dockerfile.*.*.*")):
+              m = re.match(r"^Dockerfile\.([^.]+)\.([^.]+)\.([^.]+)$", os.path.basename(path))
+              if not m:
+                  continue
+              codename, variant, arch = m.groups()
+              if arch not in arch_map:
+                  continue
+              item = {
+                  "codename": codename,
+                  "variant": variant,
+                  "arch": arch,
+                  "platform": arch_map[arch]
+              }
+              if variant == "base":
+                  base_list.append(item)
+              else:
+                  variant_list.append(item)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"base_matrix={json.dumps({'include': base_list})}\n")
+              f.write(f"variant_matrix={json.dumps({'include': variant_list})}\n")
+              f.write(f"has_base={'true' if base_list else 'false'}\n")
+              f.write(f"has_variant={'true' if variant_list else 'false'}\n")
+          EOF
+
+  # 2. base イメージのビルド＆差分判定リリース
+  build-base:
+    needs: discover
+    if: needs.discover.outputs.has_base == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.base_matrix) }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build, check diff, and export
+        id: build
+        env:
+          TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
+          REL_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --no-cache \
+            --load \
+            -t local/${TAG}:latest \
+            -f dockerfiles/Dockerfile.${TAG} .
+
+          # 後続ジョブ用にイメージ保存（差分有無に関わらず渡す）
+          docker save local/${TAG}:latest -o base-image.tar
+
+          # コンテナ内のパッケージバージョン一覧＋Dockerfileのハッシュを計算
+          docker create --name temp-${TAG} local/${TAG}:latest
+          docker exec temp-${TAG} dpkg-query -W > pkg.list 2>/dev/null || docker run --rm --platform ${{ matrix.platform }} local/${TAG}:latest dpkg-query -W > pkg.list
+          cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages.sha256
+
+          # 前回のリリースから packages.sha256 を取得して比較
+          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages.sha256" || echo "none")
+          NEW_HASH=$(cat packages.sha256)
+
+          echo "Old hash: $OLD_HASH"
+          echo "New hash: $NEW_HASH"
+
+          if [ "$OLD_HASH" != "$NEW_HASH" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+            docker export temp-${TAG} | gzip -6 > rootfs.tar.gz
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "No changes detected. Skipping release upload."
+          fi
+          docker rm temp-${TAG}
+
+      - name: Upload base image artifact for variants
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-${{ matrix.codename }}-${{ matrix.arch }}
+          path: base-image.tar
+          retention-days: 1
+
+      - name: Release if changed
+        if: steps.build.outputs.changed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          files: |
+            rootfs.tar.gz
+            packages.sha256
+          make_latest: false
+
+  # 3. 派生バリアントのビルド＆差分判定リリース
+  build-variants:
+    needs: [discover, build-base]
+    if: always() && needs.discover.outputs.has_variant == 'true' && (needs.build-base.result == 'success' || needs.build-base.result == 'skipped')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.variant_matrix) }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Download base image
+        uses: actions/download-artifact@v4
+        with:
+          name: base-${{ matrix.codename }}-${{ matrix.arch }}
+
+      - name: Build, check diff, and export
+        id: build
+        env:
+          BASE_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
+          FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
+          REL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+        run: |
+          docker load -i base-image.tar
+
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --build-context base=docker-image://local/${BASE_TAG}:latest \
+            --no-cache \
+            --load \
+            -t local/${FULL_TAG}:latest \
+            -f dockerfiles/Dockerfile.${FULL_TAG} .
+
+          docker create --name temp-${FULL_TAG} local/${FULL_TAG}:latest
+          docker run --rm --platform ${{ matrix.platform }} local/${FULL_TAG}:latest dpkg-query -W > pkg.list
+          cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages.sha256
+
+          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages.sha256" || echo "none")
+          NEW_HASH=$(cat packages.sha256)
+
+          echo "Old hash: $OLD_HASH"
+          echo "New hash: $NEW_HASH"
+
+          if [ "$OLD_HASH" != "$NEW_HASH" ]; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+            docker export temp-${FULL_TAG} | gzip -6 > rootfs.tar.gz
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+            echo "No changes detected. Skipping release upload."
+          fi
+          docker rm temp-${FULL_TAG}
+
+      - name: Release if changed
+        if: steps.build.outputs.changed == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          files: |
+            rootfs.tar.gz
+            packages.sha256
+          make_latest: false
+
+  # 4. 差分なしの日でも60日非アクティブ停止を防ぐためのハートビートタグ更新
+  keep-alive:
+    needs: [build-base, build-variants]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update heartbeat tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@://github.com"
+          git tag -f heartbeat
+          git push -f origin heartbeat
