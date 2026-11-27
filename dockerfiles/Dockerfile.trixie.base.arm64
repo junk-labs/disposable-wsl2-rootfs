@@ -1,0 +1,24 @@
+FROM --platform=linux/arm64 debian:trixie-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    dbus \
+    gnupg \
+    iproute2 \
+    iptables \
+    locales \
+    sudo \
+    systemd \
+    systemd-sysv \
+	adduser \
+    && rm -rf /var/lib/apt/lists/*
+
+# 一般ユーザー(dev)の作成とパスワードなしsudo付与
+RUN useradd -m -s /bin/bash -G sudo dev \
+    && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+
+# WSL2設定（systemd有効化・デフォルトユーザー指定）
+RUN printf "[boot]\nsystemd=true\n\n[user]\ndefault=dev\n" > /etc/wsl.conf
