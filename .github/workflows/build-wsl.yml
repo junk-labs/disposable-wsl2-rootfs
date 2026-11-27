@@ -83,7 +83,7 @@ jobs:
 
           # 差分チェックとrootfsエクスポート用にローカルDockerにもロード
           docker load -i base-image.tar
-          IMAGE_ID=$(docker images -q | head -n 1)
+          IMAGE_ID=$(docker load -i base-image.tar | awk '/Loaded image/ {print $NF}')
 
           # コンテナ内のパッケージバージョン一覧＋Dockerfileのハッシュを計算
           docker create --name temp-${TAG} $IMAGE_ID
