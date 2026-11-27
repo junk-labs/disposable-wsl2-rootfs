@@ -1,0 +1,145 @@
+# Minimal Disposable WSL2 Images
+
+[日本語ドキュメント (Original / Source of Truth)](./README.md)
+
+> **Note on Documentation Source of Truth**:
+> This project is developed in Japanese, and **[`README.md`](./README.md) serves as the official source of truth**. This English documentation (`README.en.md`) is provided as an AI-translated reference without warranty; in the event of any discrepancy, the Japanese version takes precedence. Additionally, localization pull requests for other languages are not accepted.
+
+Lightweight, disposable custom Debian images for WSL2, automatically built daily via GitHub Actions.
+Spin up a clean development environment in seconds from a local cache and tear it down when you're done—without burning mobile data (such as on an LTE connection) while on the go.
+While this guide focuses on disposable usage, you can also install and use these images as standard persistent WSL2 distributions.
+
+## Features
+
+- **Fully Automated Builds & Diff Detection**: Runs scheduled daily builds and updates GitHub Releases only when upstream packages or Dockerfiles have changed.
+- **Layered Architecture (`base` -> `docker`)**: Provides a minimal `base` layer and a `docker` variant built on top of it with native Docker Engine, Python 3, and Git pre-installed.
+- **No Docker Desktop Required**: Runs native `dockerd` directly inside WSL2 via `systemd` (default user: `dev` with passwordless `sudo`).
+
+---
+
+## Available Images
+
+Each release includes `rootfs.tar.gz` and `packages.sha256` for differential update checks.
+
+| Codename | Variant | Arch | Download URL (Fixed) | Included |
+| :--- | :--- | :--- | :--- | :--- |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.amd64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.arm64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+
+---
+
+## Quick Start (Windows PowerShell)
+
+### 1. Local Cache Updater & Disposable Launcher Script
+
+Add the following function to your PowerShell profile (`$PROFILE`) to automate the entire lifecycle with a single `wsl-sandbox` command: **compare remote vs. local hash → download only if updated → import instance → log in → auto-destroy upon exit**.
+
+```powershell
+function wsl-sandbox {
+    param(
+        [string]$Repo = "junk-labs/mini-disposable-wsl2-images",
+        [string]$Image = "trixie.docker.amd64",
+        [string]$CacheDir = "$env:LOCALAPPDATA\wsl-images",
+        [string]$InstanceName = "sandbox-$(Get-Date -Format 'HHmmss')",
+        [switch]$Keep,      # Do not unregister/delete the instance after exiting
+        [switch]$Offline    # Skip remote check and launch immediately from cache (saves LTE data)
+    )
+
+    $TargetDir = Join-Path $CacheDir $Image
+    $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
+    $HashPath  = Join-Path $TargetDir "packages.sha256"
+    $BaseUrl   = "https://github.com"
+
+    New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+
+    # 1. Check cache and download if updated
+    if (-not $Offline) {
+        try {
+            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/packages.sha256" -TimeoutSec 5).Trim()
+            $LocalHash  = if (Test-Path $HashPath) { (Get-Content $HashPath -Raw).Trim() } else { "" }
+
+            if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
+                Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
+                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.gz" -OutFile $TarPath
+                Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
+            } else {
+                Write-Host "[Cache] $Image is up to date." -ForegroundColor Green
+            }
+        } catch {
+            Write-Host "[Warn] Offline or fetch failed. Using local cache." -ForegroundColor Yellow
+        }
+    }
+
+    if (-not (Test-Path $TarPath)) {
+        Write-Error "Local cache not found at $TarPath. Run online once first."
+        return
+    }
+
+    # 2. Import and launch disposable instance
+    $InstallDir = Join-Path $env:TEMP "wsl-$InstanceName"
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+
+    try {
+        Write-Host "[Start] Creating temporary instance '$InstanceName'..." -ForegroundColor Cyan
+        wsl --import $InstanceName $InstallDir $TarPath --version 2
+        wsl -d $InstanceName
+    } finally {
+        if (-not $Keep) {
+            Write-Host "[Cleanup] Unregistering '$InstanceName'..." -ForegroundColor DarkGray
+            wsl --terminate $InstanceName 2>$null
+            wsl --unregister $InstanceName 2>$null
+            Remove-Item -Path $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            Write-Host "[Keep] Instance '$InstanceName' preserved." -ForegroundColor Green
+        }
+    }
+}
+```
+
+### 2. Usage
+
+```powershell
+# Update cache (e.g., on home Wi-Fi) and launch disposable shell (auto-deleted on exit)
+wsl-sandbox
+
+# Launch immediately from local cache with zero network requests (for LTE / offline use)
+wsl-sandbox -Offline
+
+# Keep the WSL instance after exiting the shell
+wsl-sandbox -Keep
+
+# Use ARM64 or base images
+wsl-sandbox -Image "trixie.docker.arm64"
+wsl-sandbox -Image "trixie.base.amd64"
+```
+
+---
+
+## Architecture & Directory Structure
+
+```text
+.
+├── .github/workflows/build-wsl.yml       # Dynamic matrix discovery, diff build & auto-release
+└── dockerfiles/
+    ├── Dockerfile.trixie.base.amd64      # Base layer (amd64)
+    ├── Dockerfile.trixie.base.arm64      # Base layer (arm64)
+    ├── Dockerfile.trixie.docker.amd64    # Variant layer: Docker/Python/Git (amd64)
+    └── Dockerfile.trixie.docker.arm64    # Variant layer: Docker/Python/Git (arm64)
+```
+
+### Adding New Variants
+Simply add a new Dockerfile following the naming convention `dockerfiles/Dockerfile.<codename>.<variant>.<arch>` and push it. The workflow will automatically detect it and publish releases under the `<codename>.<variant>.<arch>.latest` tag.
+
+---
+
+## Credits & AI Disclosure
+
+❤️ **99% of this repository was created by Gemini living inside Google Search.** (The remaining 1% consists of human laziness and sheer disbelief at Micro$oft leaving ancient Debian 11 WSL images untouched.)
+
+---
+
+## License
+
+MIT License
