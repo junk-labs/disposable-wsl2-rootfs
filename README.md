@@ -1,2 +1,146 @@
-# mini-disposable-wsl2-images
-GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い捨て用カスタム Debian イメージです。 出先（LTE環境など）でも通信量を消費せず、ローカルキャッシュから数秒でクリーンな開発環境を立ち上げて破棄できます。普通にインストールしても使えます。
+# Minimal Disposable WSL2 Images
+
+[English Documentation (AI-translated reference)](./README.en.md)
+
+> **ドキュメントの正本（Source of Truth）について**:
+> このプロジェクトは日本語で開発されており、**本ドキュメント（`README.md`）を正とします**。英語版ドキュメント（`README.md`）は AI 翻訳による無保証の参考資料として用意されたものであるため、万が一内容に矛盾がある場合は日本語版が優先されます。また、他言語へのローカライズ（翻訳PR等）にも対応しません。
+
+
+GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い捨て用カスタム Debian イメージです。
+出先（LTE環境など）でも通信量を消費せず、ローカルキャッシュから数秒でクリーンな開発環境を立ち上げて破棄できます。
+ここでは使い捨てする手順を案内していますが普通にインストールしても使えます。
+
+## Features
+
+- **完全自動ビルド & 差分検知**: 毎日定時ビルドを実行し、パッケージ更新や Dockerfile 変更がある場合のみ Release を更新します。
+- **階層構造 (`base` -> `docker`)**: 最小構成の `base` の上に、生 Docker Engine / Python3 / Git を載せた `docker` バリアントを提供しています。
+- **Docker Desktop 不要**: WSL2 内の `systemd` 経由でネイティブの `dockerd` が直接起動します（デフォルトユーザー: `dev` / パスワードなし `sudo` 可）。
+
+---
+
+## Available Images
+
+各リリースには `rootfs.tar.gz` と差分比較用の `packages.sha256` が含まれます。
+
+| Codename | Variant | Arch | Download URL (Fixed) | Included |
+| :--- | :--- | :--- | :--- | :--- |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 12 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 12 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.amd64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.arm64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+
+---
+
+## Quick Start (Windows PowerShell)
+
+### 1. ローカルキャッシュの更新 & 使い捨て環境の起動スクリプト
+
+以下の関数を PowerShell プロファイル（`$PROFILE`）に追加しておくと、`wsl-sandbox` コマンド一つで**「リモートとローカルのハッシュ比較 → 更新時のみダウンロード → インスタンス作成 → ログイン → 終了後に自動破棄」**まで全自動で行えます。
+
+```powershell
+function wsl-sandbox {
+    param(
+        [string]$Repo = "/junk-labs/mini-disposable-wsl2-images",
+        [string]$Image = "trixie.docker.amd64",
+        [string]$CacheDir = "$env:LOCALAPPDATA\wsl-images",
+        [string]$InstanceName = "sandbox-$(Get-Date -Format 'HHmmss')",
+        [switch]$Keep,      # 指定すると終了後もインスタンスを削除しない
+        [switch]$Offline    # 指定するとリモート確認をスキップして即起動（LTE節約用）
+    )
+
+    $TargetDir = Join-Path $CacheDir $Image
+    $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
+    $HashPath  = Join-Path $TargetDir "packages.sha256"
+    $BaseUrl   = "https://github.com$Repo/releases/download/$Image.latest"
+
+    New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
+
+    # 1. キャッシュ確認と差分ダウンロード
+    if (-not $Offline) {
+        try {
+            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/packages.sha256" -TimeoutSec 5).Trim()
+            $LocalHash  = if (Test-Path $HashPath) { (Get-Content $HashPath -Raw).Trim() } else { "" }
+
+            if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
+                Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
+                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.gz" -OutFile $TarPath
+                Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
+            } else {
+                Write-Host "[Cache] $Image is up to date." -ForegroundColor Green
+            }
+        } catch {
+            Write-Host "[Warn] Offline or fetch failed. Using local cache." -ForegroundColor Yellow
+        }
+    }
+
+    if (-not (Test-Path $TarPath)) {
+        Write-Error "Local cache not found at $TarPath. Run online once first."
+        return
+    }
+
+    # 2. 使い捨てインスタンスの作成と起動
+    $InstallDir = Join-Path $env:TEMP "wsl-$InstanceName"
+    New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+
+    try {
+        Write-Host "[Start] Creating temporary instance '$InstanceName'..." -ForegroundColor Cyan
+        wsl --import $InstanceName $InstallDir $TarPath --version 2
+        wsl -d $InstanceName
+    } finally {
+        if (-not $Keep) {
+            Write-Host "[Cleanup] Unregistering '$InstanceName'..." -ForegroundColor DarkGray
+            wsl --terminate $InstanceName 2>$null
+            wsl --unregister $InstanceName 2>$null
+            Remove-Item -Path $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            Write-Host "[Keep] Instance '$InstanceName' preserved." -ForegroundColor Green
+        }
+    }
+}
+```
+
+### 2. 使い方
+
+```powershell
+# 自宅Wi-Fi等でキャッシュを最新化しつつ使い捨て起動（シェルを抜けたら自動削除）
+wsl-sandbox
+
+# 出先（LTE回線）で通信を一切行わずにローカルキャッシュから即起動
+wsl-sandbox -Offline
+
+# 作業が終わった後も環境を残しておきたい場合
+wsl-sandbox -Keep
+
+# ARM64版や base イメージを使う場合
+wsl-sandbox -Image "trixie.docker.arm64"
+wsl-sandbox -Image "trixie.base.amd64"
+```
+
+---
+
+## Architecture & Directory Structure
+
+```text
+.
+├── .github/workflows/build-wsl.yml       # 動的Matrix検出・差分ビルド・自動リリース
+└── dockerfiles/
+    ├── Dockerfile.trixie.base.amd64    # ベース層 (amd64)
+    ├── Dockerfile.trixie.base.arm64    # ベース層 (arm64)
+    ├── Dockerfile.trixie.docker.amd64  # 派生層: Docker/Python/Git (amd64)
+    └── Dockerfile.trixie.docker.arm64  # 派生層: Docker/Python/Git (arm64)
+```
+
+### Adding New Variants
+`dockerfiles/Dockerfile.<codename>.<variant>.<arch>` の命名規則でファイルを追加して `push` するだけで、ワークフローが自動的に検出して `<codename>.<variant>.<arch>.latest` タグへリリースを生成します。
+
+---
+
+## クレジット（Credits & AI Disclosure）
+
+❤️ **このリポジトリの内容の99%は、Google検索画面に住む Gemini によって作成されました。**（残りの1%は人間の横着さと「Debian11の古いWSLイメージを放置するMicro$oft」への呆れで構成されています。）
+
+---
+
+## ライセンス
+
+MIT License
