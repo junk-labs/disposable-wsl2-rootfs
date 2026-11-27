@@ -74,19 +74,20 @@ jobs:
           TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
           REL_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
         run: |
+          # OCIレイアウト形式のtarとして直接書き出す
           docker buildx build \
             --platform ${{ matrix.platform }} \
             --no-cache \
-            --load \
-            -t local/${TAG}:latest \
+            --output type=oci,dest=base-image.tar \
             -f dockerfiles/Dockerfile.${TAG} .
 
-          # 後続ジョブ用にイメージ保存（差分有無に関わらず渡す）
-          docker save local/${TAG}:latest -o base-image.tar
+          # 差分チェックとrootfsエクスポート用にローカルDockerにもロード
+          docker load -i base-image.tar
+          IMAGE_ID=$(docker images -q | head -n 1)
 
           # コンテナ内のパッケージバージョン一覧＋Dockerfileのハッシュを計算
-          docker create --name temp-${TAG} local/${TAG}:latest
-          docker exec temp-${TAG} dpkg-query -W > pkg.list 2>/dev/null || docker run --rm --platform ${{ matrix.platform }} local/${TAG}:latest dpkg-query -W > pkg.list
+          docker create --name temp-${TAG} $IMAGE_ID
+          docker run --rm --platform ${{ matrix.platform }} $IMAGE_ID dpkg-query -W > pkg.list
           cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages.sha256
 
           # 前回のリリースから packages.sha256 を取得して比較
@@ -149,11 +150,13 @@ jobs:
           FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
           REL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
         run: |
-          docker load -i base-image.tar
+          # OCIアーカイブを展開して build-context に直接渡す
+          mkdir -p base-oci
+          tar -xf base-image.tar -C base-oci
 
           docker buildx build \
             --platform ${{ matrix.platform }} \
-            --build-context base=docker-image://local/${BASE_TAG}:latest \
+            --build-context base=oci-layout://./base-oci \
             --no-cache \
             --load \
             -t local/${FULL_TAG}:latest \
