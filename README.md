@@ -24,8 +24,8 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
-| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 12 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 12 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
 | **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.amd64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
 | **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.arm64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
 
@@ -40,7 +40,7 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 ```powershell
 function wsl-sandbox {
     param(
-        [string]$Repo = "/junk-labs/mini-disposable-wsl2-images",
+        [string]$Repo = "junk-labs/mini-disposable-wsl2-images",
         [string]$Image = "trixie.docker.amd64",
         [string]$CacheDir = "$env:LOCALAPPDATA\wsl-images",
         [string]$InstanceName = "sandbox-$(Get-Date -Format 'HHmmss')",
@@ -51,7 +51,7 @@ function wsl-sandbox {
     $TargetDir = Join-Path $CacheDir $Image
     $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
     $HashPath  = Join-Path $TargetDir "packages.sha256"
-    $BaseUrl   = "https://github.com$Repo/releases/download/$Image.latest"
+    $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
 
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 

@@ -50,7 +50,7 @@ function wsl-sandbox {
     $TargetDir = Join-Path $CacheDir $Image
     $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
     $HashPath  = Join-Path $TargetDir "packages.sha256"
-    $BaseUrl   = "https://github.com"
+    $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
 
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 
