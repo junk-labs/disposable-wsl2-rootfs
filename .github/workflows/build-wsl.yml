@@ -114,14 +114,15 @@ jobs:
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
             mkdir -p rootfs_tmp
-            docker export temp-${TAG} | tar -xf - -C rootfs_tmp \
-              --exclude='./etc/resolv.conf' \
-              --exclude='./etc/hosts' \
-              --exclude='./etc/hostname' \
-              --exclude='./var/lib/cloud/*' \
-              --exclude='./var/log/cloud-init*'
-
-              tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+            docker export temp-${TAG} -o rootfs.tar
+            tar --wildcards --delete -f rootfs.tar \
+              'etc/resolv.conf' \
+              'etc/hosts' \
+              'etc/hostname' \
+              'var/lib/cloud/*' \
+              'var/log/cloud-init*' \
+              2>/dev/null || true
+              xz -T0 -6 rootfs.tar
             rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
@@ -198,14 +199,15 @@ jobs:
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
             mkdir -p rootfs_tmp
-            docker export temp-${FULL_TAG} | tar -xf - -C rootfs_tmp \
-              --exclude='./etc/resolv.conf' \
-              --exclude='./etc/hosts' \
-              --exclude='./etc/hostname' \
-              --exclude='./var/lib/cloud/*' \
-              --exclude='./var/log/cloud-init*'
-              tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
-
+            docker export temp-${FULL_TAG} -o rootfs.tar
+            tar --wildcards --delete -f rootfs.tar \
+              'etc/resolv.conf' \
+              'etc/hosts' \
+              'etc/hostname' \
+              'var/lib/cloud/*' \
+              'var/log/cloud-init*' \
+              2>/dev/null || true
+              xz -T0 -6 rootfs.tar
             rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
