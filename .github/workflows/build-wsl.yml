@@ -5,7 +5,22 @@ on:
     - cron: '0 19 * * *' # 毎日 JST 04:00
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - '**'
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE*'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.editorconfig'
+      - '.vscode/**'
+      - 'docs/**'
+      - '**.png'
+      - '**.jpg'
+      - '**.jpeg'
+      - '**.gif'
+      - '**.svg'
+      - '**.webp'
 
 permissions:
   contents: write
@@ -71,8 +86,8 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
-          TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
-          REL_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}
+          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
         run: |
           # OCIレイアウト形式のtarとして直接書き出す
           docker buildx build \
@@ -82,7 +97,6 @@ jobs:
             -f dockerfiles/Dockerfile.${TAG} .
 
           # 差分チェックとrootfsエクスポート用にローカルDockerにもロード
-          docker load -i base-image.tar
           IMAGE_ID=$(docker load -i base-image.tar | awk '/Loaded image/ {print $NF}')
 
           # コンテナ内のパッケージバージョン一覧＋Dockerfileのハッシュを計算
@@ -100,8 +114,14 @@ jobs:
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
             mkdir -p rootfs_tmp
-            docker export temp-${TAG} | tar -xf - -C rootfs_tmp --exclude='./etc/resolv.conf' --exclude='./etc/hosts'
-            tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+            docker export temp-${TAG} | tar -xf - -C rootfs_tmp \
+              --exclude='./etc/resolv.conf' \
+              --exclude='./etc/hosts' \
+              --exclude='./etc/hostname' \
+              --exclude='./var/lib/cloud/*' \
+              --exclude='./var/log/cloud-init*'
+
+              tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
             rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
@@ -120,8 +140,8 @@ jobs:
         if: steps.build.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
-          name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          tag_name: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          name: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
           files: |
             rootfs.tar.xz
             packages.sha256
@@ -149,9 +169,9 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
-          BASE_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
-          FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
-          REL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          BASE_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}
+          FULL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
+          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
         run: |
           # OCIアーカイブを展開して build-context に直接渡す
           mkdir -p base-oci
@@ -178,8 +198,14 @@ jobs:
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
             mkdir -p rootfs_tmp
-            docker export temp-${FULL_TAG} | tar -xf - -C rootfs_tmp --exclude='./etc/resolv.conf' --exclude='./etc/hosts'
-            tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+            docker export temp-${FULL_TAG} | tar -xf - -C rootfs_tmp \
+              --exclude='./etc/resolv.conf' \
+              --exclude='./etc/hosts' \
+              --exclude='./etc/hostname' \
+              --exclude='./var/lib/cloud/*' \
+              --exclude='./var/log/cloud-init*'
+              tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+
             rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
@@ -191,8 +217,8 @@ jobs:
         if: steps.build.outputs.changed == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
-          name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          tag_name: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          name: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
           files: |
             rootfs.tar.xz
             packages.sha256
