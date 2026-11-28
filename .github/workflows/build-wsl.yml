@@ -86,7 +86,7 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
-          TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}
+          TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
         run: |
           # OCIレイアウト形式のtarとして直接書き出す
@@ -170,8 +170,8 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
-          BASE_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}
-          FULL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
+          BASE_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
+          FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
         run: |
           # OCIアーカイブを展開して build-context に直接渡す
