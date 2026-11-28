@@ -99,7 +99,10 @@ jobs:
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            docker export temp-${TAG} | gzip -6 > rootfs.tar.gz
+            mkdir -p rootfs_tmp
+            docker export temp-${TAG} | tar -xf - -C rootfs_tmp --exclude='./etc/resolv.conf' --exclude='./etc/hosts'
+            tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+            rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
@@ -120,7 +123,7 @@ jobs:
           tag_name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
           name: ${{ matrix.codename }}.base.${{ matrix.arch }}.latest
           files: |
-            rootfs.tar.gz
+            rootfs.tar.xz
             packages.sha256
           make_latest: false
 
@@ -174,7 +177,10 @@ jobs:
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            docker export temp-${FULL_TAG} | gzip -6 > rootfs.tar.gz
+            mkdir -p rootfs_tmp
+            docker export temp-${FULL_TAG} | tar -xf - -C rootfs_tmp --exclude='./etc/resolv.conf' --exclude='./etc/hosts'
+            tar -cf - -C rootfs_tmp . | xz -T0 -6 > rootfs.tar.xz
+            rm -rf rootfs_tmp
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
@@ -188,7 +194,7 @@ jobs:
           tag_name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
           name: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
           files: |
-            rootfs.tar.gz
+            rootfs.tar.xz
             packages.sha256
           make_latest: false
 
