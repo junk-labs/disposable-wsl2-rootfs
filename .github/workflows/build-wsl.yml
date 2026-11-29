@@ -69,7 +69,7 @@ jobs:
               f.write(f"has_variant={'true' if variant_list else 'false'}\n")
           EOF
 
-  # 2. base イメージのビルド＆差分判定リリース
+  # 2. base イメージのビルド＆差分判定
   build-base:
     needs: discover
     if: needs.discover.outputs.has_base == 'true'
@@ -87,43 +87,39 @@ jobs:
         id: build
         env:
           TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
-          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
+          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.latest
+          ARCH: ${{ matrix.arch }}
         run: |
-          # OCIレイアウト形式のtarとして直接書き出す
           docker buildx build \
             --platform ${{ matrix.platform }} \
             --no-cache \
             --output type=oci,dest=base-image.tar \
             -f dockerfiles/Dockerfile.${TAG} .
 
-          # 差分チェックとrootfsエクスポート用にローカルDockerにもロード
           IMAGE_ID=$(docker load -i base-image.tar | awk '/Loaded image/ {print $NF}')
 
-          # コンテナ内のパッケージバージョン一覧＋Dockerfileのハッシュを計算
           docker create --name temp-${TAG} $IMAGE_ID
           docker run --rm --platform ${{ matrix.platform }} $IMAGE_ID dpkg-query -W > pkg.list
-          cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages.sha256
+          cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          # 前回のリリースから packages.sha256 を取得して比較
-          OLD_HASH=$(curl -fsSL "https://github.com/{{ github.repository }}/releases/download/${REL_TAG}/packages.sha256" || echo "none")
-          NEW_HASH=$(cat packages.sha256)
+          # 前回のリリースからアーキテクチャ別の sha256 を取得して比較
+          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
           echo "New hash: $NEW_HASH"
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            mkdir -p rootfs_tmp
-            docker export temp-${TAG} -o rootfs.tar
-            tar --wildcards --delete -f rootfs.tar \
+            docker export temp-${TAG} -o rootfs-${ARCH}.tar
+            tar --wildcards --delete -f rootfs-${ARCH}.tar \
               'etc/resolv.conf' \
               'etc/hosts' \
               'etc/hostname' \
               'var/lib/cloud/*' \
               'var/log/cloud-init*' \
               2>/dev/null || true
-              xz -T0 -6 rootfs.tar
-            rm -rf rootfs_tmp
+            xz -T0 -6 rootfs-${ARCH}.tar
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
@@ -137,18 +133,17 @@ jobs:
           path: base-image.tar
           retention-days: 1
 
-      - name: Release if changed
+      - name: Upload release assets to artifact
         if: steps.build.outputs.changed == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
-          name: ${{ github.ref_name }}.${{ matrix.codename }}.base.${{ matrix.arch }}.latest
-          files: |
-            rootfs.tar.xz
-            packages.sha256
-          make_latest: false
+          name: release-${{ matrix.codename }}-base-${{ matrix.arch }}
+          path: |
+            rootfs-${{ matrix.arch }}.tar.xz
+            packages-${{ matrix.arch }}.sha256
+          retention-days: 1
 
-  # 3. 派生バリアントのビルド＆差分判定リリース
+  # 3. 派生バリアントのビルド＆差分判定
   build-variants:
     needs: [discover, build-base]
     if: always() && needs.discover.outputs.has_variant == 'true' && (needs.build-base.result == 'success' || needs.build-base.result == 'skipped')
@@ -172,9 +167,9 @@ jobs:
         env:
           BASE_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
           FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
-          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
+          REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.latest
+          ARCH: ${{ matrix.arch }}
         run: |
-          # OCIアーカイブを展開して build-context に直接渡す
           mkdir -p base-oci
           tar -xf base-image.tar -C base-oci
 
@@ -188,45 +183,93 @@ jobs:
 
           docker create --name temp-${FULL_TAG} local/${FULL_TAG}:latest
           docker run --rm --platform ${{ matrix.platform }} local/${FULL_TAG}:latest dpkg-query -W > pkg.list
-          cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages.sha256
+          cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          OLD_HASH=$(curl -fsSL "https://github.com/{{ github.repository }}/releases/download/${REL_TAG}/packages.sha256" || echo "none")
-          NEW_HASH=$(cat packages.sha256)
+          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
           echo "New hash: $NEW_HASH"
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            mkdir -p rootfs_tmp
-            docker export temp-${FULL_TAG} -o rootfs.tar
-            tar --wildcards --delete -f rootfs.tar \
+            docker export temp-${FULL_TAG} -o rootfs-${ARCH}.tar
+            tar --wildcards --delete -f rootfs-${ARCH}.tar \
               'etc/resolv.conf' \
               'etc/hosts' \
               'etc/hostname' \
               'var/lib/cloud/*' \
               'var/log/cloud-init*' \
               2>/dev/null || true
-              xz -T0 -6 rootfs.tar
-            rm -rf rootfs_tmp
+            xz -T0 -6 rootfs-${ARCH}.tar
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
           fi
           docker rm temp-${FULL_TAG}
 
-      - name: Release if changed
+      - name: Upload release assets to artifact
         if: steps.build.outputs.changed == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
-          name: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}.latest
-          files: |
-            rootfs.tar.xz
-            packages.sha256
-          make_latest: false
+          name: release-${{ matrix.codename }}-${{ matrix.variant }}-${{ matrix.arch }}
+          path: |
+            rootfs-${{ matrix.arch }}.tar.xz
+            packages-${{ matrix.arch }}.sha256
+          retention-days: 1
 
-  # 4. 差分なしの日でも60日非アクティブ停止を防ぐためのハートビートタグ更新
+  # 4. 変更があったアーキテクチャのファイルをまとめてリリースへアップロード
+  publish-releases:
+    needs: [build-base, build-variants]
+    if: always() && (needs.build-base.result == 'success' || needs.build-variants.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts
+
+      - name: Publish grouped releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ ! -d "artifacts" ] || [ -z "$(ls -A artifacts)" ]; then
+            echo "No release artifacts found. Nothing to publish."
+            exit 0
+          fi
+
+          # codename と variant の組み合わせごとにグループ化してリリース
+          declare -A groups
+          for dir in artifacts/release-*; do
+            [ -d "$dir" ] || continue
+            # dir名: release-<codename>-<variant>-<arch>
+            base_name=$(basename "$dir")
+            without_prefix=${base_name#release-}
+            arch=${without_prefix##*-}
+            codename_variant=${without_prefix%-*}
+            codename=${codename_variant%%-*}
+            variant=${codename_variant#*-}
+
+            key="${codename}.${variant}"
+            groups["$key"]+="$dir/* "
+          done
+
+          for key in "${!groups[@]}"; do
+            rel_tag="${BRANCH}.${key}.latest"
+            files=${groups[$key]}
+            echo "Publishing to $rel_tag: $files"
+
+            # リリースが既に存在する場合はアセットを上書きアップロード、なければ新規作成
+            if gh release view "$rel_tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$rel_tag" $files --clobber --repo "${{ github.repository }}"
+            else
+              gh release create "$rel_tag" $files --title "$rel_tag" --notes "Automated WSL rootfs build" --latest=false --repo "${{ github.repository }}"
+            fi
+          done
+
+  # 5. 差分なしの日でも60日非アクティブ停止を防ぐためのハートビートタグ更新
   keep-alive:
     needs: [build-base, build-variants]
     if: always()
@@ -236,6 +279,6 @@ jobs:
       - name: Update heartbeat tag
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@://github.com"
+          git config user.email "github-actions[bot]@github.com"
           git tag -f heartbeat
           git push -f origin heartbeat
