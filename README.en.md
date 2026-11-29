@@ -19,14 +19,40 @@ While this guide focuses on disposable usage, you can also install and use these
 
 ## Available Images
 
-Each release includes `rootfs.tar.gz` and `packages.sha256` for differential update checks.
+Each release includes `rootfs.tar.xz` and `packages.sha256` for differential update checks.
 
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
-| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.amd64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
-| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.arm64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.amd64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.arm64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.amd64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.arm64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+
+---
+
+## Ultra Quick Start (Windows Batch File)
+
+Place a `start.bat` file with the following contents in the same folder as `rootfs.tar.xz` and run it to **automatically register and launch the distribution using the parent folder's name** (acting as a launcher on subsequent runs):
+
+```bat
+@echo off
+set WSL_UTF8=1
+chcp 65001 >nul 2>&1
+
+cd /d "%~dp0"
+for %%I in (.) do set "DISTRO_NAME=%%~nxI"
+
+wsl -l -q | findstr /x /i /c:"%DISTRO_NAME%" >nul 2>&1
+if %errorlevel% neq 0 (
+    echo Importing and registering [%DISTRO_NAME%] in this folder...
+    wsl --import %DISTRO_NAME% "%~dp0." "%~dp0rootfs.tar.xz"
+)
+
+wsl -d %DISTRO_NAME%
+```
+
+* Note: Avoid spaces or non-ASCII characters in the folder name (e.g., `D:\WSL\dev-env01`).
+* Note: To remove the environment later, run `wsl --unregister <folder-name>` to delete both the WSL registration and its virtual disk (`ext4.vhdx`).
 
 ---
 
@@ -40,7 +66,7 @@ Add the following function to your PowerShell profile (`$PROFILE`) to automate t
 function wsl-sandbox {
     param(
         [string]$Repo = "junk-labs/mini-disposable-wsl2-images",
-        [string]$Image = "trixie.docker.amd64",
+        [string]$Image = "main.trixie.docker.amd64",
         [string]$CacheDir = "$env:LOCALAPPDATA\wsl-images",
         [string]$InstanceName = "sandbox-$(Get-Date -Format 'HHmmss')",
         [switch]$Keep,      # Do not unregister/delete the instance after exiting
@@ -48,7 +74,7 @@ function wsl-sandbox {
     )
 
     $TargetDir = Join-Path $CacheDir $Image
-    $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
+    $TarPath   = Join-Path $TargetDir "rootfs.tar.xz"
     $HashPath  = Join-Path $TargetDir "packages.sha256"
     $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
 
@@ -62,7 +88,7 @@ function wsl-sandbox {
 
             if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
                 Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
-                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.gz" -OutFile $TarPath
+                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.xz" -OutFile $TarPath
                 Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
             } else {
                 Write-Host "[Cache] $Image is up to date." -ForegroundColor Green

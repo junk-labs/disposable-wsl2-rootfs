@@ -20,18 +20,44 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 
 ## Available Images
 
-各リリースには `rootfs.tar.gz` と差分比較用の `packages.sha256` が含まれます。
+各リリースには `rootfs.tar.xz` と差分比較用の `packages.sha256` が含まれます。
 
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
-| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.amd64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.base.arm64.latest/rootfs.tar.gz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.amd64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
-| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/trixie.docker.arm64.latest/rootfs.tar.gz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.amd64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.arm64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.amd64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.arm64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
 
 ---
 
-## Quick Start (Windows PowerShell)
+## Ultra Quick Start (Windows バッチファイル)
+
+`rootfs.tar.xz` と同じフォルダに `start.bat` を作成して実行すると、**フォルダ名をディストリビューション名として自動登録＆起動**します（2回目以降は起動ランチャーとして動作）。
+
+```bat
+@echo off
+set WSL_UTF8=1
+chcp 65001 >nul 2>&1
+
+cd /d "%~dp0"
+for %%I in (.) do set "DISTRO_NAME=%%~nxI"
+
+wsl -l -q | findstr /x /i /c:"%DISTRO_NAME%" >nul 2>&1
+if %errorlevel% neq 0 (
+    echo Importing and registering [%DISTRO_NAME%] in this folder...
+    wsl --import %DISTRO_NAME% "%~dp0." "%~dp0rootfs.tar.xz"
+)
+
+wsl -d %DISTRO_NAME%
+```
+
+* ※ フォルダ名には日本語やスペースを含めないでください（例: `D:\WSL\dev-env01`）。
+* ※ 環境を削除する場合は `wsl --unregister <フォルダ名>` を実行すると登録と仮想ディスク（`ext4.vhdx`）が削除されます。
+
+---
+
+## Quick Start (Windows PowerShellを使用した使い捨て環境)
 
 ### 1. ローカルキャッシュの更新 & 使い捨て環境の起動スクリプト
 
@@ -41,7 +67,7 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 function wsl-sandbox {
     param(
         [string]$Repo = "junk-labs/mini-disposable-wsl2-images",
-        [string]$Image = "trixie.docker.amd64",
+        [string]$Image = "main.trixie.docker.amd64",
         [string]$CacheDir = "$env:LOCALAPPDATA\wsl-images",
         [string]$InstanceName = "sandbox-$(Get-Date -Format 'HHmmss')",
         [switch]$Keep,      # 指定すると終了後もインスタンスを削除しない
@@ -49,7 +75,7 @@ function wsl-sandbox {
     )
 
     $TargetDir = Join-Path $CacheDir $Image
-    $TarPath   = Join-Path $TargetDir "rootfs.tar.gz"
+    $TarPath   = Join-Path $TargetDir "rootfs.tar.xz"
     $HashPath  = Join-Path $TargetDir "packages.sha256"
     $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
 
@@ -63,7 +89,7 @@ function wsl-sandbox {
 
             if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
                 Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
-                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.gz" -OutFile $TarPath
+                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.xz" -OutFile $TarPath
                 Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
             } else {
                 Write-Host "[Cache] $Image is up to date." -ForegroundColor Green
