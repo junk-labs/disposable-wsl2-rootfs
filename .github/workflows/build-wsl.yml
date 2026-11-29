@@ -103,7 +103,7 @@ jobs:
           cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
           # 前回のリリースからアーキテクチャ別の sha256 を取得して比較
-          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
           NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
@@ -185,7 +185,7 @@ jobs:
           docker run --rm --platform ${{ matrix.platform }} local/${FULL_TAG}:latest dpkg-query -W > pkg.list
           cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
           NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
@@ -279,6 +279,6 @@ jobs:
       - name: Update heartbeat tag
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@://github.com"
+          git config user.email "github-actions[bot]@github.com"
           git tag -f heartbeat
           git push -f origin heartbeat
