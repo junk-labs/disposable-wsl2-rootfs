@@ -21,12 +21,17 @@ While this guide focuses on disposable usage, you can also install and use these
 
 Each release includes `rootfs-<arch>.tar.xz` and `packages-<arch>.sha256` for differential update checks.
 
+> [!WARNING]
+> Please note that the `rootfs-<arch>.tar.xz` files in releases whose titles do not start with `main` are temporarily uploaded for internal testing (such as CI testing or adding packages) and are broken/unusable. Please do not use them, as they will be deleted as soon as testing ends or the changes are merged into `main`.
+> Because this project follows a rolling release model, past versions are not retained. For the stable release, please download it via the permalinks in the table below.
+
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
-| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.amd64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.arm64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.amd64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
-| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.arm64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.latest/rootfs-amd64.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.latest/rootfs-arm64.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.latest/rootfs-amd64.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.latest/rootfs-arm64.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+
 ---
 
 ## Ultra Quick Start (Windows Batch File)
