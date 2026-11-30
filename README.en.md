@@ -19,7 +19,7 @@ While this guide focuses on disposable usage, you can also install and use these
 
 ## Available Images
 
-Each release includes `rootfs.tar.xz` and `packages.sha256` for differential update checks.
+Each release includes `rootfs-<arch>.tar.xz` and `packages-<arch>.sha256` for differential update checks.
 
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
@@ -27,12 +27,11 @@ Each release includes `rootfs.tar.xz` and `packages.sha256` for differential upd
 | **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.arm64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
 | **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.amd64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
 | **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.arm64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
-
 ---
 
 ## Ultra Quick Start (Windows Batch File)
 
-Place a `start.bat` file with the following contents in the same folder as `rootfs.tar.xz` and run it to **automatically register and launch the distribution using the parent folder's name** (acting as a launcher on subsequent runs):
+Place a `start.bat` file with the following contents in the same folder as `rootfs-<arch>.tar.xz` and run it to **automatically register and launch the distribution using the parent folder's name** (acting as a launcher on subsequent runs):
 
 ```bat
 @echo off
@@ -44,10 +43,14 @@ for %%I in (.) do set "DISTRO_NAME=%%~nxI"
 
 wsl -l -q | findstr /x /i /c:"%DISTRO_NAME%" >nul 2>&1
 if %errorlevel% neq 0 (
-    echo Importing and registering [%DISTRO_NAME%] in this folder...
-    wsl --import %DISTRO_NAME% "%~dp0." "%~dp0rootfs.tar.xz"
+    for %%F in ("%~dp0rootfs-*.tar.xz") do (
+        echo Importing and registering [%DISTRO_NAME%] from [%%~nxF]...
+        wsl --import %DISTRO_NAME% "%~dp0." "%%F"
+        goto :run
+    )
 )
 
+:run
 wsl -d %DISTRO_NAME%
 ```
 
@@ -73,22 +76,28 @@ function wsl-sandbox {
         [switch]$Offline    # Skip remote check and launch immediately from cache (saves LTE data)
     )
 
+    $Parts      = $Image -split '\.'
+    $Arch       = $Parts[-1]
+    $ReleaseTag = ($Parts[0..($Parts.Length - 2)] -join '.') + ".latest"
+    $TarName    = "rootfs-$Arch.tar.xz"
+    $HashName   = "packages-$Arch.sha256"
+
     $TargetDir = Join-Path $CacheDir $Image
-    $TarPath   = Join-Path $TargetDir "rootfs.tar.xz"
-    $HashPath  = Join-Path $TargetDir "packages.sha256"
-    $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
+    $TarPath   = Join-Path $TargetDir $TarName
+    $HashPath  = Join-Path $TargetDir $HashName
+    $BaseUrl   = "https://github.com"
 
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 
     # 1. Check cache and download if updated
     if (-not $Offline) {
         try {
-            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/packages.sha256" -TimeoutSec 5).Trim()
+            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/$HashName" -TimeoutSec 5).Trim()
             $LocalHash  = if (Test-Path $HashPath) { (Get-Content $HashPath -Raw).Trim() } else { "" }
 
             if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
                 Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
-                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.xz" -OutFile $TarPath
+                Invoke-WebRequest -Uri "$BaseUrl/$TarName" -OutFile $TarPath
                 Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
             } else {
                 Write-Host "[Cache] $Image is up to date." -ForegroundColor Green
@@ -137,8 +146,8 @@ wsl-sandbox -Offline
 wsl-sandbox -Keep
 
 # Use ARM64 or base images
-wsl-sandbox -Image "trixie.docker.arm64"
-wsl-sandbox -Image "trixie.base.amd64"
+wsl-sandbox -Image "main.trixie.docker.arm64"
+wsl-sandbox -Image "main.trixie.base.amd64"
 ```
 
 ---
@@ -149,14 +158,12 @@ wsl-sandbox -Image "trixie.base.amd64"
 .
 ├── .github/workflows/build-wsl.yml       # Dynamic matrix discovery, diff build & auto-release
 └── dockerfiles/
-    ├── Dockerfile.trixie.base.amd64      # Base layer (amd64)
-    ├── Dockerfile.trixie.base.arm64      # Base layer (arm64)
-    ├── Dockerfile.trixie.docker.amd64    # Variant layer: Docker/Python/Git (amd64)
-    └── Dockerfile.trixie.docker.arm64    # Variant layer: Docker/Python/Git (arm64)
+    ├── Dockerfile.trixie.base.amd64      # Base layer (amd64　/　amd64)
+    └── Dockerfile.trixie.docker.arm64    # Variant layer: Docker/Python/Git (amd64　/　amd64)
 ```
 
 ### Adding New Variants
-Simply add a new Dockerfile following the naming convention `dockerfiles/Dockerfile.<codename>.<variant>.<arch>` and push it. The workflow will automatically detect it and publish releases under the `<codename>.<variant>.<arch>.latest` tag.
+Simply add a new Dockerfile following the naming convention `dockerfiles/Dockerfile.<codename>.<variant>` and push it. The workflow will automatically detect it and publish releases under the `<codename>.<variant>.latest` tag.
 
 ---
 

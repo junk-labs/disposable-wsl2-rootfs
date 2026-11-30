@@ -20,7 +20,7 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 
 ## Available Images
 
-各リリースには `rootfs.tar.xz` と差分比較用の `packages.sha256` が含まれます。
+各リリースには `rootfs-<arch>.tar.xz` と差分比較用の `packages-<arch>.sha256` が含まれます。
 
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
@@ -33,7 +33,7 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 
 ## Ultra Quick Start (Windows バッチファイル)
 
-`rootfs.tar.xz` と同じフォルダに `start.bat` を作成して実行すると、**フォルダ名をディストリビューション名として自動登録＆起動**します（2回目以降は起動ランチャーとして動作）。
+`rootfs-<arch>.tar.xz` と同じフォルダに `start.bat` を作成して実行すると、**フォルダ名をディストリビューション名として自動登録＆起動**します（2回目以降は起動ランチャーとして動作）。
 
 ```bat
 @echo off
@@ -45,10 +45,14 @@ for %%I in (.) do set "DISTRO_NAME=%%~nxI"
 
 wsl -l -q | findstr /x /i /c:"%DISTRO_NAME%" >nul 2>&1
 if %errorlevel% neq 0 (
-    echo Importing and registering [%DISTRO_NAME%] in this folder...
-    wsl --import %DISTRO_NAME% "%~dp0." "%~dp0rootfs.tar.xz"
+    for %%F in ("%~dp0rootfs-*.tar.xz") do (
+        echo Importing and registering [%DISTRO_NAME%] from [%%~nxF]...
+        wsl --import %DISTRO_NAME% "%~dp0." "%%F"
+        goto :run
+    )
 )
 
+:run
 wsl -d %DISTRO_NAME%
 ```
 
@@ -74,9 +78,15 @@ function wsl-sandbox {
         [switch]$Offline    # 指定するとリモート確認をスキップして即起動（LTE節約用）
     )
 
+    $Parts      = $Image -split '\.'
+    $Arch       = $Parts[-1]
+    $ReleaseTag = ($Parts[0..($Parts.Length - 2)] -join '.') + ".latest"
+    $TarName    = "rootfs-$Arch.tar.xz"
+    $HashName   = "packages-$Arch.sha256"
+
     $TargetDir = Join-Path $CacheDir $Image
-    $TarPath   = Join-Path $TargetDir "rootfs.tar.xz"
-    $HashPath  = Join-Path $TargetDir "packages.sha256"
+    $TarPath   = Join-Path $TargetDir $TarName
+    $HashPath  = Join-Path $TargetDir $HashName
     $BaseUrl   = "https://github.com/$Repo/releases/download/$Image.latest"
 
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
@@ -84,12 +94,12 @@ function wsl-sandbox {
     # 1. キャッシュ確認と差分ダウンロード
     if (-not $Offline) {
         try {
-            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/packages.sha256" -TimeoutSec 5).Trim()
+            $RemoteHash = (Invoke-RestMethod -Uri "$BaseUrl/$HashName" -TimeoutSec 5).Trim()
             $LocalHash  = if (Test-Path $HashPath) { (Get-Content $HashPath -Raw).Trim() } else { "" }
 
             if ($RemoteHash -ne $LocalHash -or -not (Test-Path $TarPath)) {
                 Write-Host "[Update] Downloading latest $Image..." -ForegroundColor Cyan
-                Invoke-WebRequest -Uri "$BaseUrl/rootfs.tar.xz" -OutFile $TarPath
+                Invoke-WebRequest -Uri "$BaseUrl/$TarName" -OutFile $TarPath
                 Set-Content -Path $HashPath -Value $RemoteHash -NoNewline
             } else {
                 Write-Host "[Cache] $Image is up to date." -ForegroundColor Green
@@ -138,8 +148,8 @@ wsl-sandbox -Offline
 wsl-sandbox -Keep
 
 # ARM64版や base イメージを使う場合
-wsl-sandbox -Image "trixie.docker.arm64"
-wsl-sandbox -Image "trixie.base.amd64"
+wsl-sandbox -Image "main.trixie.docker.arm64"
+wsl-sandbox -Image "main.trixie.base.amd64"
 ```
 
 ---
@@ -150,14 +160,12 @@ wsl-sandbox -Image "trixie.base.amd64"
 .
 ├── .github/workflows/build-wsl.yml       # 動的Matrix検出・差分ビルド・自動リリース
 └── dockerfiles/
-    ├── Dockerfile.trixie.base.amd64    # ベース層 (amd64)
-    ├── Dockerfile.trixie.base.arm64    # ベース層 (arm64)
-    ├── Dockerfile.trixie.docker.amd64  # 派生層: Docker/Python/Git (amd64)
-    └── Dockerfile.trixie.docker.arm64  # 派生層: Docker/Python/Git (arm64)
+    ├── Dockerfile.trixie.base    # ベース層 (amd64・arm64共用)
+    └── Dockerfile.trixie.docker  # 派生層: Docker/Python/Git (amd64・arm64共用)
 ```
 
 ### Adding New Variants
-`dockerfiles/Dockerfile.<codename>.<variant>.<arch>` の命名規則でファイルを追加して `push` するだけで、ワークフローが自動的に検出して `<codename>.<variant>.<arch>.latest` タグへリリースを生成します。
+`dockerfiles/Dockerfile.<codename>.<variant>` の命名規則でファイルを追加して `push` するだけで、ワークフローが自動的に検出して `<branch>.<codename>.<variant>.latest` タグへリリースを生成します。
 
 ---
 
