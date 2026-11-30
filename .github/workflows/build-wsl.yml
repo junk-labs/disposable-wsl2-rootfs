@@ -83,6 +83,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install QEMU for Buildah
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
+
       - name: Build, check diff, and export
         id: build
         env:
@@ -165,6 +170,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install QEMU for Buildah
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support
 
       - name: Download base image
         uses: actions/download-artifact@v4
