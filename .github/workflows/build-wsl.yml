@@ -82,7 +82,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
 
       - name: Build, check diff, and export
         id: build
@@ -166,7 +165,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
 
       - name: Download base image
         uses: actions/download-artifact@v4
