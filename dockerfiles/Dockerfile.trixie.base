@@ -26,63 +26,13 @@ RUN sed -i -E 's/# (en_US.UTF-8 UTF-8)/\1/' /etc/locale.gen \
     && locale-gen
 
 # データソース優先順位（WSL / LXD の外部設定を優先し、なければ OOBE が作る NoCloud を読む）
-RUN cat << 'EOF' > /etc/cloud/cloud.cfg.d/90-datasource.cfg
-datasource_list: [ WSL, LXD, NoCloud, None ]
-EOF
-
-# Ubuntu公式イメージ互換のデフォルトユーザー定義（users: [default] 時に使われる）
-RUN cat << 'EOF' > /etc/cloud/cloud.cfg.d/80-default-user.cfg
-system_info:
-  default_user:
-    name: dev
-    uid: 1000
-    lock_passwd: true
-    gecos: Dev User
-    groups: [adm, cdrom, sudo, dip, plugdev]
-    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
-    shell: /bin/bash
-EOF
-
-# WSL用 カスタムOOBEスクリプト
-RUN cat << 'EOF' > /usr/local/sbin/wsl-oobe.sh && chmod +x /usr/local/sbin/wsl-oobe.sh
-#!/bin/bash
-set -e
-
-# 1. Windows側に .cloud-init がある場合は尊重してスキップ（DataSourceWSL に任せる）
-if command -v cmd.exe >/dev/null 2>&1 && command -v wslpath >/dev/null 2>&1; then
-    WIN_PROFILE=$(cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r')
-    WSL_CLOUD_INIT_DIR="$(wslpath "$WIN_PROFILE")/.cloud-init"
-    if [ -d "$WSL_CLOUD_INIT_DIR" ] && [ -n "$(ls -A "$WSL_CLOUD_INIT_DIR" 2>/dev/null)" ]; then
-        echo "Detected existing configuration in %USERPROFILE%\.cloud-init. Applying via DataSourceWSL..."
-        exit 0
-    fi
-fi
-
-# 3. NoCloud シードを偽造して cloud-init にバトンタッチ
-echo "No .cloud-init found on Windows host. Initializing default user (dev)..."
-SEED_DIR="/var/lib/cloud/seed/nocloud"
-mkdir -p "$SEED_DIR"
-
-cat <<EOT > "$SEED_DIR/meta-data"
-instance-id: wsl-local-$(date +%s)
-EOT
-
-cat <<EOT > "$SEED_DIR/user-data"
-#cloud-config
-users:
-  - default
-final_message: |
-  ====================================================================
-  Default user 'dev' has no password (NOPASSWD sudo).
-  If you need a password, please set one with: sudo passwd dev
-  ====================================================================
-EOT
-
-echo "Setup complete!"
-EOF
+RUN printf "datasource_list: [ WSL, LXD, NoCloud, None ]\n" > /etc/cloud/cloud.cfg.d/90-datasource.cfg
 
 # WSL2設定（systemd有効化）
 RUN printf "[boot]\nsystemd=true\n" > /etc/wsl.conf
 
 # WSL 2.4.4+ の OOBE 設定（生成された UID 1000 のユーザーを自動でデフォルト認識させる）
 RUN printf "[oobe]\ncommand = /usr/local/sbin/wsl-oobe.sh\ndefaultUid = 1000\n" > /etc/wsl-distribution.conf
+
+COPY cloud-init.overlay/ /
+RUN chmod +x /usr/local/sbin/wsl-oobe.sh
