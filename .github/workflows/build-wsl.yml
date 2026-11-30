@@ -1,4 +1,4 @@
-name: Build Layered WSL Images
+name: Build Layered WSL Images (Buildah)
 
 on:
   schedule:
@@ -69,7 +69,7 @@ jobs:
               f.write(f"has_variant={'true' if variant_list else 'false'}\n")
           EOF
 
-  # 2. base イメージのビルド＆差分判定
+  # 2. base イメージのビルド＆差分判定（Buildah版）
   build-base:
     needs: discover
     if: needs.discover.outputs.has_base == 'true'
@@ -81,7 +81,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
 
       - name: Build, check diff, and export
         id: build
@@ -90,20 +89,24 @@ jobs:
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.latest
           ARCH: ${{ matrix.arch }}
         run: |
-          docker buildx build \
+          # Buildahでビルド（--layers=false で元の --no-cache と同等の動作）
+          buildah bud \
             --platform ${{ matrix.platform }} \
-            --no-cache \
-            --output type=oci,dest=base-image.tar \
+            --layers=false \
+            -t local/${TAG}:latest \
             -f dockerfiles/Dockerfile.${TAG} .
 
-          IMAGE_ID=$(docker load -i base-image.tar | awk '/Loaded image/ {print $NF}')
+          # 後続の variant ジョブに渡すため OCIアーカイブ として保存
+          buildah push local/${TAG}:latest oci-archive:base-image.tar
 
-          docker create --name temp-${TAG} $IMAGE_ID
-          docker run --rm --platform ${{ matrix.platform }} $IMAGE_ID dpkg-query -W > pkg.list
+          # コンテナを作成（起動はしない）
+          CID=$(buildah from local/${TAG}:latest)
+
+          # パッケージ一覧を取得（元の docker run ... dpkg-query -W の代わり）
+          buildah run $CID dpkg-query -W > pkg.list
           cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          # 前回のリリースからアーキテクチャ別の sha256 を取得して比較
-          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
           NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
@@ -111,20 +114,25 @@ jobs:
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            docker export temp-${TAG} -o rootfs-${ARCH}.tar
-            tar --wildcards --delete -f rootfs-${ARCH}.tar \
-              'etc/resolv.conf' \
-              'etc/hosts' \
-              'etc/hostname' \
-              'var/lib/cloud/*' \
-              'var/log/cloud-init*' \
-              2>/dev/null || true
+            # マウントして不要ファイルを除外しつつ tar に固める
+            buildah unshare bash -c "
+              MNT=\$(buildah mount $CID)
+              tar -cf rootfs-${ARCH}.tar \
+                --exclude='etc/resolv.conf' \
+                --exclude='etc/hosts' \
+                --exclude='etc/hostname' \
+                --exclude='var/lib/cloud/*' \
+                --exclude='var/log/cloud-init*' \
+                -C \"\$MNT\" .
+              buildah unmount $CID
+            "
             xz -T0 -6 rootfs-${ARCH}.tar
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
           fi
-          docker rm temp-${TAG}
+
+          buildah rm $CID
 
       - name: Upload base image artifact for variants
         uses: actions/upload-artifact@v4
@@ -143,7 +151,7 @@ jobs:
             packages-${{ matrix.arch }}.sha256
           retention-days: 1
 
-  # 3. 派生バリアントのビルド＆差分判定
+  # 3. 派生バリアントのビルド＆差分判定（Buildah版）
   build-variants:
     needs: [discover, build-base]
     if: always() && needs.discover.outputs.has_variant == 'true' && (needs.build-base.result == 'success' || needs.build-base.result == 'skipped')
@@ -155,7 +163,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
 
       - name: Download base image
         uses: actions/download-artifact@v4
@@ -170,22 +177,26 @@ jobs:
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.latest
           ARCH: ${{ matrix.arch }}
         run: |
-          mkdir -p base-oci
-          tar -xf base-image.tar -C base-oci
+          # base-image.tar をローカルに読み込み、「base」という名前でタグ付けする
+          # これにより Dockerfile 内の "FROM base" がそのまま解決される
+          buildah pull oci-archive:base-image.tar
+          LOADED_ID=$(buildah images -q)
+          buildah tag $LOADED_ID localhost/base:latest
+          buildah tag $LOADED_ID base:latest
 
-          docker buildx build \
+          # 派生イメージのビルド
+          buildah bud \
             --platform ${{ matrix.platform }} \
-            --build-context base=oci-layout://./base-oci \
-            --no-cache \
-            --load \
+            --layers=false \
             -t local/${FULL_TAG}:latest \
             -f dockerfiles/Dockerfile.${FULL_TAG} .
 
-          docker create --name temp-${FULL_TAG} local/${FULL_TAG}:latest
-          docker run --rm --platform ${{ matrix.platform }} local/${FULL_TAG}:latest dpkg-query -W > pkg.list
+          CID=$(buildah from local/${FULL_TAG}:latest)
+
+          buildah run $CID dpkg-query -W > pkg.list
           cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
           NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
@@ -193,20 +204,24 @@ jobs:
 
           if [ "$OLD_HASH" != "$NEW_HASH" ]; then
             echo "changed=true" >> $GITHUB_OUTPUT
-            docker export temp-${FULL_TAG} -o rootfs-${ARCH}.tar
-            tar --wildcards --delete -f rootfs-${ARCH}.tar \
-              'etc/resolv.conf' \
-              'etc/hosts' \
-              'etc/hostname' \
-              'var/lib/cloud/*' \
-              'var/log/cloud-init*' \
-              2>/dev/null || true
+            buildah unshare bash -c "
+              MNT=\$(buildah mount $CID)
+              tar -cf rootfs-${ARCH}.tar \
+                --exclude='etc/resolv.conf' \
+                --exclude='etc/hosts' \
+                --exclude='etc/hostname' \
+                --exclude='var/lib/cloud/*' \
+                --exclude='var/log/cloud-init*' \
+                -C \"\$MNT\" .
+              buildah unmount $CID
+            "
             xz -T0 -6 rootfs-${ARCH}.tar
           else
             echo "changed=false" >> $GITHUB_OUTPUT
             echo "No changes detected. Skipping release upload."
           fi
-          docker rm temp-${FULL_TAG}
+
+          buildah rm $CID
 
       - name: Upload release assets to artifact
         if: steps.build.outputs.changed == 'true'
