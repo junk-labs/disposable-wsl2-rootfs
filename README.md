@@ -22,12 +22,17 @@ GitHub Actions で毎日自動ビルドされる、WSL2 向けの軽量・使い
 
 各リリースには `rootfs-<arch>.tar.xz` と差分比較用の `packages-<arch>.sha256` が含まれます。
 
+> [!WARNING]
+> `[RELEASE]` 以外で始まるタイトルのリリースに置いてある `rootfs-<arch>.tar.xz` はCIのテストやパッケージ追加などの内部テストのため一時的に公開されていますが**壊れており使い物になりません。**
+> テストが完了したり　`main`　にマージ完了した時点で削除しますので使用しないでください。
+> ローリングリリースのため過去のバージョンは一切公開されません。安定版は下記の表の固定リンクからダウンロードしてください。
+
 | Codename | Variant | Arch | Download URL (Fixed) | Included |
 | :--- | :--- | :--- | :--- | :--- |
-| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.amd64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.arm64.latest/rootfs.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
-| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.amd64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
-| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.arm64.latest/rootfs.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `base` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.latest/rootfs-amd64.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `base` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.base.latest/rootfs-arm64.tar.xz` | Debian 13 slim, `systemd`, `sudo`, `curl`, `ca-certificates` |
+| **trixie** | `docker` | `amd64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.latest/rootfs-amd64.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
+| **trixie** | `docker` | `arm64` | `https://github.com/junk-labs/mini-disposable-wsl2-images/releases/download/main.trixie.docker.latest/rootfs-arm64.tar.xz` | `base` + `docker-ce`, `docker-compose-plugin`, `python3`, `git` |
 
 ---
 

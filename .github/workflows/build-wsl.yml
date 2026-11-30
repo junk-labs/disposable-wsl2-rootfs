@@ -218,12 +218,20 @@ jobs:
             echo "changed=true" >> $GITHUB_OUTPUT
             buildah unshare bash -c "
               MNT=\$(buildah mount $CID)
+
+              # machine-id の初期化（ファイルは残して中身を0バイトにする）
+              truncate -s 0 \"\$MNT/etc/machine-id\"
+              rm -f \"\$MNT/var/lib/dbus/machine-id\"
+
               tar -cf rootfs-${ARCH}.tar \
                 --exclude='etc/resolv.conf' \
                 --exclude='etc/hosts' \
                 --exclude='etc/hostname' \
                 --exclude='var/lib/cloud/*' \
+                --exclude='var/log/apt/*' \
                 --exclude='var/log/cloud-init*' \
+                --exclude='var/log/dpkg.log' \
+                --exclude='usr/sbin/policy-rc.d' \
                 -C \"\$MNT\" .
               buildah unmount $CID
             "
@@ -267,6 +275,15 @@ jobs:
             exit 0
           fi
 
+          # ブランチに応じたリリース設定の切り替え
+          if [ "$BRANCH" = "main" ]; then
+            PRERELEASE_FLAG="--prerelease=false"
+            RELEASE_NOTES="Automated WSL rootfs build"
+          else
+            PRERELEASE_FLAG="--prerelease"
+            RELEASE_NOTES=$'> [!CAUTION]\n> 🧨**EXPERIMENTAL BUILD**💣\n> For testing CI and package changes; broken and unusable.'
+          fi
+
           # codename と variant の組み合わせごとにグループ化してリリース
           declare -A groups
           for dir in artifacts/release-*; do
@@ -285,14 +302,22 @@ jobs:
 
           for key in "${!groups[@]}"; do
             rel_tag="${BRANCH}.${key}.latest"
+            # ブランチに応じたタイトルの設定
+            if [ "$BRANCH" = "main" ]; then
+              rel_title="✨ [RELEASE] ${key}"
+            else
+              rel_title="⚠️ [EXPERIMENTAL / BROKEN] ${BRANCH}.${key}"
+            fi
+
             files=${groups[$key]}
             echo "Publishing to $rel_tag: $files"
 
-            # リリースが既に存在する場合はアセットを上書きアップロード、なければ新規作成
+            # リリースが既に存在する場合はアセットを上書きアップロードし、メタデータを更新、なければ新規作成
             if gh release view "$rel_tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
               gh release upload "$rel_tag" $files --clobber --repo "${{ github.repository }}"
+              gh release edit "$rel_tag" --title "$rel_title" --notes "$RELEASE_NOTES" $PRERELEASE_FLAG --repo "${{ github.repository }}"
             else
-              gh release create "$rel_tag" $files --title "$rel_tag" --notes "Automated WSL rootfs build" --latest=false --repo "${{ github.repository }}"
+              gh release create "$rel_tag" $files --title "$rel_title" --notes "$RELEASE_NOTES" $PRERELEASE_FLAG --latest=false --repo "${{ github.repository }}"
             fi
           done
 
