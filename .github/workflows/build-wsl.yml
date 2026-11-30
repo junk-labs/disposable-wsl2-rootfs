@@ -1,4 +1,4 @@
-name: Build Layered WSL Images (Buildah)
+name: Build Layered WSL Images (Buildah Multi Arch)
 
 on:
   schedule:
@@ -26,7 +26,7 @@ permissions:
   contents: write
 
 jobs:
-  # 1. dockerfiles/ から自動検出して Matrix JSON を生成
+  # 1. dockerfiles/ から自動検出してマルチアーキテクチャの Matrix JSON を生成
   discover:
     runs-on: ubuntu-latest
     outputs:
@@ -44,23 +44,25 @@ jobs:
           base_list, variant_list = [], []
           arch_map = {"amd64": "linux/amd64", "arm64": "linux/arm64"}
 
-          for path in sorted(glob.glob("dockerfiles/Dockerfile.*.*.*")):
-              m = re.match(r"^Dockerfile\.([^.]+)\.([^.]+)\.([^.]+)$", os.path.basename(path))
+          # Dockerfile.<codename>.<variant> の形式を検出
+          for path in sorted(glob.glob("dockerfiles/Dockerfile.*.*")):
+              m = re.match(r"^Dockerfile\.([^.]+)\.([^.]+)$", os.path.basename(path))
               if not m:
                   continue
-              codename, variant, arch = m.groups()
-              if arch not in arch_map:
-                  continue
-              item = {
-                  "codename": codename,
-                  "variant": variant,
-                  "arch": arch,
-                  "platform": arch_map[arch]
-              }
-              if variant == "base":
-                  base_list.append(item)
-              else:
-                  variant_list.append(item)
+              codename, variant = m.groups()
+              
+              # 各 Dockerfile に対して全アーキテクチャのマトリックスを展開
+              for arch, platform in arch_map.items():
+                  item = {
+                      "codename": codename,
+                      "variant": variant,
+                      "arch": arch,
+                      "platform": platform
+                  }
+                  if variant == "base":
+                      base_list.append(item)
+                  else:
+                      variant_list.append(item)
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"base_matrix={json.dumps({'include': base_list})}\n")
@@ -85,16 +87,17 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
+          DOCKERFILE_NAME: Dockerfile.${{ matrix.codename }}.base
           TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.base.latest
           ARCH: ${{ matrix.arch }}
         run: |
-          # Buildahでビルド（--layers=false で元の --no-cache と同等の動作）
+          # Buildahでビルド（共通の Dockerfile を使用し --platform でアーキテクチャを指定）
           buildah bud \
             --platform ${{ matrix.platform }} \
             --layers=false \
             -t local/${TAG}:latest \
-            -f dockerfiles/Dockerfile.${TAG} .
+            -f dockerfiles/${DOCKERFILE_NAME} .
 
           # 後続の variant ジョブに渡すため OCIアーカイブ として保存
           buildah push local/${TAG}:latest oci-archive:base-image.tar
@@ -102,9 +105,9 @@ jobs:
           # コンテナを作成（起動はしない）
           CID=$(buildah from local/${TAG}:latest)
 
-          # パッケージ一覧を取得（元の docker run ... dpkg-query -W の代わり）
+          # パッケージ一覧と Dockerfile のハッシュを計算
           buildah run $CID dpkg-query -W > pkg.list
-          cat pkg.list dockerfiles/Dockerfile.${TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
+          cat pkg.list dockerfiles/${DOCKERFILE_NAME} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
           # 前回のリリースからアーキテクチャ別の sha256 を取得して比較
           OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
@@ -173,31 +176,31 @@ jobs:
       - name: Build, check diff, and export
         id: build
         env:
-          BASE_TAG: ${{ matrix.codename }}.base.${{ matrix.arch }}
+          BASE_DOCKERFILE: Dockerfile.${{ matrix.codename }}.base
+          VARIANT_DOCKERFILE: Dockerfile.${{ matrix.codename }}.${{ matrix.variant }}
           FULL_TAG: ${{ matrix.codename }}.${{ matrix.variant }}.${{ matrix.arch }}
           REL_TAG: ${{ github.ref_name }}.${{ matrix.codename }}.${{ matrix.variant }}.latest
           ARCH: ${{ matrix.arch }}
         run: |
           # base-image.tar をローカルに読み込み、「base」という名前でタグ付けする
-          # これにより Dockerfile 内の "FROM base" がそのまま解決される
           buildah pull oci-archive:base-image.tar
           LOADED_ID=$(buildah images -q)
           buildah tag $LOADED_ID localhost/base:latest
           buildah tag $LOADED_ID base:latest
 
-          # 派生イメージのビルド
+          # 派生イメージのビルド（共通の Dockerfile を使用）
           buildah bud \
             --platform ${{ matrix.platform }} \
             --layers=false \
             -t local/${FULL_TAG}:latest \
-            -f dockerfiles/Dockerfile.${FULL_TAG} .
+            -f dockerfiles/${VARIANT_DOCKERFILE} .
 
           CID=$(buildah from local/${FULL_TAG}:latest)
 
           buildah run $CID dpkg-query -W > pkg.list
-          cat pkg.list dockerfiles/Dockerfile.${BASE_TAG} dockerfiles/Dockerfile.${FULL_TAG} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
+          cat pkg.list dockerfiles/${BASE_DOCKERFILE} dockerfiles/${VARIANT_DOCKERFILE} | sha256sum | awk '{print $1}' > packages-${ARCH}.sha256
 
-          OLD_HASH=$(curl -fsSL "https://github.com/${{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
+          OLD_HASH=$(curl -fsSL "https://github.com{{ github.repository }}/releases/download/${REL_TAG}/packages-${ARCH}.sha256" || echo "none")
           NEW_HASH=$(cat packages-${ARCH}.sha256)
 
           echo "Old hash: $OLD_HASH"
