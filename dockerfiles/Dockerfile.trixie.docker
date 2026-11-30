@@ -21,5 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/*
 
-# devユーザーをdockerグループに追加
-RUN usermod -aG docker dev
+RUN cat << 'EOF' > /etc/cloud/cloud.cfg.d/99-docker-group.cfg
+system_info:
+  default_user:
+    groups: [adm, cdrom, sudo, dip, plugdev, docker]
+EOF
